@@ -138,36 +138,8 @@ services:
         networks:
             - snapsec_network_prod
 
-    # vs:
-    #     image: ghcr.io/snapsechq/vs:master
-    #     restart: unless-stopped
-    #     env_file: .env
-    #     mem_limit: 2g
-    #     cpus: 2
-    #     volumes:
-    #         - ./keys:/app/keys
-    #         - snapsec_data:/data
-    #     depends_on:
-    #         - mongodb
-    #     networks:
-    #         - snapsec_network_prod
-
-    # apisec:
-    #     image: ghcr.io/snapsechq/apisec:master
-    #     restart: unless-stopped
-    #     env_file: .env
-    #     mem_limit: 4g
-    #     cpus: 3
-    #     volumes:
-    #         - ./keys:/app/keys
-    #         - snapsec_data:/data
-    #     depends_on:
-    #         - mongodb
-    #     networks:
-    #         - snapsec_network_prod
-
-    asset-inventory:
-        image: ghcr.io/snapsechq/asset-inventory:master
+    assetiq:
+        image: ghcr.io/snapsechq/assetiq:master
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -179,20 +151,6 @@ services:
             - mongodb
         networks:
             - snapsec_network_prod
-
-    # vscanner:
-    #     image: ghcr.io/snapsechq/vscanner:master
-    #     restart: unless-stopped
-    #     env_file: .env
-    #     mem_limit: 6g
-    #     cpus: 3
-    #     volumes:
-    #         - ./keys:/app/keys
-    #         - snapsec_data:/data
-    #     depends_on:
-    #         - mongodb
-    #     networks:
-    #         - snapsec_network_prod
 
     cmdexec:
         image: ghcr.io/snapsechq/cmdexec:master
