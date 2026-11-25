@@ -120,7 +120,7 @@ services:
             - vm
             - op
             - util
-            - asset-inventory
+            - assetiq
             - cmdexec
             - notify
 
