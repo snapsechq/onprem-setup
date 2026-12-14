@@ -6,7 +6,7 @@ services:
         mem_limit: 2g
         cpus: 2
         environment:
-            NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+            NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-snapsecinternalpass}
             NEO4J_server_memory_heap_initial__size: 256m
             NEO4J_server_memory_heap_max__size: 768m
             NEO4J_server_memory_pagecache_size: 256m
@@ -121,7 +121,6 @@ services:
             - op
             - util
             - assetiq
-            - cmdexec
             - notify
 
     auth:
@@ -144,20 +143,6 @@ services:
         env_file: .env
         mem_limit: 2g
         cpus: 2
-        volumes:
-            - ./keys:/app/keys
-            - snapsec_data:/data
-        depends_on:
-            - mongodb
-        networks:
-            - snapsec_network_prod
-
-    cmdexec:
-        image: ghcr.io/snapsechq/cmdexec:master
-        restart: unless-stopped
-        mem_limit: 3g
-        cpus: 2
-        env_file: .env
         volumes:
             - ./keys:/app/keys
             - snapsec_data:/data
