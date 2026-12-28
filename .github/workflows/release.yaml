@@ -1,0 +1,53 @@
+name: Release snapctl
+
+on:
+  push:
+    tags:
+      - "snapctl/v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. snapctl/v1.0.0 or v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Extract version
+        run: |
+          REF="${{ inputs.tag || github.ref_name }}"
+          if [[ "$REF" == */* ]]; then
+            VERSION="${REF#*/}"
+          else
+            VERSION="$REF"
+          fi
+
+          if [[ -z "$VERSION" || "$VERSION" != v* ]]; then
+            echo "::error::Tag '$REF' must be 'v<version>' or 'snapctl/v<version>'"
+            exit 1
+          fi
+
+          echo "GORELEASER_CURRENT_TAG=$VERSION" >> $GITHUB_ENV
+          git tag -f "$VERSION"
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          workdir: snapctl
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ env.GORELEASER_CURRENT_TAG }}

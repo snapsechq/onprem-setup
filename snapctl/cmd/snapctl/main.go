@@ -1,0 +1,65 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/snapsechq/onprem-setup/snapctl/internal/commands"
+	"github.com/snapsechq/onprem-setup/snapctl/internal/config"
+)
+
+func usage() {
+	fmt.Print(`snapctl - Snapsec On-Premises CLI
+
+Usage:
+  snapctl <command> [flags]
+
+Commands:
+  install     Install Snapsec on-prem using a deployment token and start the heartbeat daemon
+  upgrade     Upgrade Snapsec on-prem to the latest or specified release version
+  uninstall   Stop services, remove the systemd daemon, and clean up
+  daemon      Run the heartbeat daemon (used by systemd)
+  heartbeat   Send a single heartbeat to the Snapsec Admin service
+  status      Show current configuration, daemon state, and container status
+  version     Print snapctl version information
+`)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(1)
+	}
+
+	sub := os.Args[1]
+	args := os.Args[2:]
+
+	var err error
+	switch sub {
+	case "install":
+		err = commands.Install(args)
+	case "upgrade":
+		err = commands.Upgrade(args)
+	case "uninstall":
+		err = commands.Uninstall(args)
+	case "daemon":
+		err = commands.Daemon(args)
+	case "heartbeat":
+		err = commands.Heartbeat(args)
+	case "status":
+		err = commands.Status(args)
+	case "version", "--version", "-v":
+		fmt.Printf("snapctl %s (commit=%s, date=%s)\n", config.Version, config.Commit, config.Date)
+	case "help", "--help", "-h":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", sub)
+		usage()
+		os.Exit(1)
+	}
+
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
