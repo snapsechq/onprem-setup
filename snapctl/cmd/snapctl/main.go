@@ -16,6 +16,7 @@ Usage:
 
 Commands:
   install     Install Snapsec on-prem using a deployment token and start the heartbeat daemon
+  enroll      Enroll an already-running instance with the Admin panel and start the heartbeat daemon
   upgrade     Upgrade Snapsec on-prem to the latest or specified release version
   uninstall   Stop services, remove the systemd daemon, and clean up
   daemon      Run the heartbeat daemon (used by systemd)
@@ -38,6 +39,8 @@ func main() {
 	switch sub {
 	case "install":
 		err = commands.Install(args)
+	case "enroll":
+		err = commands.Enroll(args)
 	case "upgrade":
 		err = commands.Upgrade(args)
 	case "uninstall":

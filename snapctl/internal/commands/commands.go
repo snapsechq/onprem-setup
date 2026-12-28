@@ -66,6 +66,51 @@ func Install(args []string) error {
 	return nil
 }
 
+func Enroll(args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	token := fs.String("deployment-token", cfg.DeploymentToken, "Instance deployment token")
+	adminURL := fs.String("admin-url", cfg.AdminURL, "Snapsec Admin URL")
+	channel := fs.String("channel", cfg.Channel, "Release channel (stable or rc)")
+	installDir := fs.String("install-dir", cfg.InstallDir, "Existing installation directory")
+	noDaemon := fs.Bool("no-daemon", false, "Skip registering systemd heartbeat daemon")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(*token) == "" {
+		return errors.New("--deployment-token is required")
+	}
+
+	cfg.DeploymentToken = strings.TrimSpace(*token)
+	cfg.AdminURL = strings.TrimSpace(*adminURL)
+	cfg.Channel = strings.TrimSpace(*channel)
+	cfg.InstallDir = strings.TrimSpace(*installDir)
+
+	c := client.New(cfg.AdminURL, cfg.DeploymentToken)
+	resp, err := c.SendHeartbeat(buildHeartbeatMeta(cfg))
+	if err != nil {
+		return fmt.Errorf("failed to enroll instance with admin service: %w", err)
+	}
+
+	if err := config.Save(cfg); err != nil {
+		return fmt.Errorf("failed to save config: %w", err)
+	}
+
+	if !*noDaemon {
+		if err := installDaemonService(); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to register systemd daemon: %v\n", err)
+		}
+	}
+
+	fmt.Printf("Instance enrolled (instanceId=%s, licenseStatus=%s)\n", resp.InstanceID, resp.LicenseStatus)
+	return nil
+}
+
 func Upgrade(args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
