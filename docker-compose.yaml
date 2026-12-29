@@ -221,7 +221,7 @@ services:
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
-        cpus: 3
+        cpus: 2
         volumes:
             - ./keys:/app/keys
             - snapsec_data:/data
@@ -288,7 +288,7 @@ services:
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
-        cpus: 3
+        cpus: 2
         volumes:
             - ./keys:/app/keys
             - snapsec_data:/data
@@ -305,7 +305,7 @@ services:
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
-        cpus: 3
+        cpus: 2
         volumes:
             - ./keys:/app/keys
             - snapsec_data:/data
@@ -322,7 +322,7 @@ services:
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
-        cpus: 3
+        cpus: 2
         volumes:
             - ./keys:/app/keys
             - snapsec_data:/data

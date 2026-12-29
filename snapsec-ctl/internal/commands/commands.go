@@ -1,9 +1,14 @@
 package commands
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,6 +43,7 @@ func Install(args []string) error {
 	channel := fs.String("channel", cfg.Channel, "Release channel (stable or rc)")
 	version := fs.String("version", "", "Target release version (optional)")
 	installDir := fs.String("install-dir", cfg.InstallDir, "Installation directory")
+	baseURL := fs.String("base-url", "", "Public base URL for the deployment (e.g. https://suite.example.com)")
 	noDaemon := fs.Bool("no-daemon", false, "Skip registering systemd heartbeat daemon")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -52,7 +58,7 @@ func Install(args []string) error {
 	cfg.Channel = strings.TrimSpace(*channel)
 	cfg.InstallDir = strings.TrimSpace(*installDir)
 
-	if err := deployBundle(cfg, *version, false); err != nil {
+	if err := deployBundle(cfg, *version, strings.TrimSpace(*baseURL), false); err != nil {
 		return err
 	}
 
@@ -147,7 +153,7 @@ func Upgrade(args []string) error {
 	cfg.Channel = strings.TrimSpace(*channel)
 	cfg.InstallDir = strings.TrimSpace(*installDir)
 
-	if err := deployBundle(cfg, *version, true); err != nil {
+	if err := deployBundle(cfg, *version, "", true); err != nil {
 		return err
 	}
 
@@ -373,7 +379,7 @@ func Status(args []string) error {
 	return nil
 }
 
-func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) error {
+func deployBundle(cfg *config.Config, requestedVersion, baseURL string, isUpgrade bool) error {
 	c := client.New(cfg.AdminURL, cfg.DeploymentToken)
 	fmt.Printf("Fetching release metadata from %s (channel=%s)...\n", cfg.AdminURL, cfg.Channel)
 
@@ -448,14 +454,29 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 			fmt.Println("Initialized .env from .env.example")
 		}
 	}
-	if _, err := os.Stat(envPath); err == nil && cfg.DeploymentToken != "" {
-		if err := upsertEnvVar(envPath, "DEPLOYMENT_TOKEN", cfg.DeploymentToken); err != nil {
-			return fmt.Errorf("failed to set DEPLOYMENT_TOKEN in .env: %w", err)
+	if _, err := os.Stat(envPath); err == nil {
+		if err := ensureEnvSecrets(envPath, baseURL); err != nil {
+			return fmt.Errorf("failed to configure secrets in .env: %w", err)
 		}
+		if cfg.DeploymentToken != "" {
+			if err := upsertEnvVar(envPath, "DEPLOYMENT_TOKEN", cfg.DeploymentToken); err != nil {
+				return fmt.Errorf("failed to set DEPLOYMENT_TOKEN in .env: %w", err)
+			}
+		}
+	}
+
+	if err := ensureAuthKeys(cfg.InstallDir); err != nil {
+		return fmt.Errorf("failed to generate RSA keys: %w", err)
+	}
+	if err := ensureMongoKeyfile(cfg.InstallDir); err != nil {
+		return fmt.Errorf("failed to generate MongoDB keyfile: %w", err)
 	}
 
 	composeFile := filepath.Join(cfg.InstallDir, "docker-compose.yaml")
 	if _, err := os.Stat(composeFile); err == nil {
+		if err := clampComposeCPUs(composeFile); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to adjust compose CPU limits: %v\n", err)
+		}
 		upArgs := []string{"compose", "-f", composeFile, "up", "-d"}
 		if isUpgrade {
 			upArgs = append(upArgs, "--remove-orphans")
@@ -497,7 +518,7 @@ func handleDaemonAction(c *client.Client, cfg *config.Config, act client.Instanc
 			cfg.Channel = ch
 		}
 
-		if err := deployBundle(cfg, requestedVersion, true); err != nil {
+		if err := deployBundle(cfg, requestedVersion, "", true); err != nil {
 			fmt.Fprintf(os.Stderr, "[snapsec-ctl-daemon] upgrade action %s failed: %v\n", act.ID, err)
 			_ = c.ReportActionResult(act.ID, "failed", map[string]any{
 				"previousVersion": prevVersion,
@@ -834,6 +855,159 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func readEnvValue(envPath, key string) string {
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		return ""
+	}
+	prefix := key + "="
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, prefix)), `"'`)
+		}
+	}
+	return ""
+}
+
+func randomHex(numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func ensureEnvSecrets(envPath, baseURL string) error {
+	if readEnvValue(envPath, "ENCRYPTION_KEY") == "" {
+		k, err := randomHex(32)
+		if err != nil {
+			return err
+		}
+		if err := upsertEnvVar(envPath, "ENCRYPTION_KEY", k); err != nil {
+			return err
+		}
+		fmt.Println("Generated ENCRYPTION_KEY in .env")
+	}
+
+	if readEnvValue(envPath, "SERVICE_KEY") == "" {
+		k, err := randomHex(32)
+		if err != nil {
+			return err
+		}
+		if err := upsertEnvVar(envPath, "SERVICE_KEY", k); err != nil {
+			return err
+		}
+		fmt.Println("Generated SERVICE_KEY in .env")
+	}
+
+	if baseURL != "" {
+		if err := upsertEnvVar(envPath, "BASE_URL", baseURL); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureAuthKeys(installDir string) error {
+	keysDir := filepath.Join(installDir, "keys")
+	privPath := filepath.Join(keysDir, "private.pem")
+	pubPath := filepath.Join(keysDir, "public.pem")
+
+	_, privErr := os.Stat(privPath)
+	_, pubErr := os.Stat(pubPath)
+	if privErr == nil && pubErr == nil {
+		return nil
+	}
+
+	if err := os.MkdirAll(keysDir, 0o755); err != nil {
+		return err
+	}
+
+	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return err
+	}
+
+	privPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(privKey),
+	})
+	if err := os.WriteFile(privPath, privPEM, 0o600); err != nil {
+		return err
+	}
+
+	pubDER, err := x509.MarshalPKIXPublicKey(&privKey.PublicKey)
+	if err != nil {
+		return err
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: pubDER,
+	})
+	if err := os.WriteFile(pubPath, pubPEM, 0o644); err != nil {
+		return err
+	}
+
+	fmt.Println("Generated RSA keys in keys/private.pem and keys/public.pem")
+	return nil
+}
+
+func ensureMongoKeyfile(installDir string) error {
+	keyfilePath := filepath.Join(installDir, "configs", "mongo-keyfile")
+	if _, err := os.Stat(keyfilePath); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(keyfilePath), 0o755); err != nil {
+		return err
+	}
+	buf := make([]byte, 756)
+	if _, err := rand.Read(buf); err != nil {
+		return err
+	}
+	encoded := base64.StdEncoding.EncodeToString(buf) + "\n"
+	if err := os.WriteFile(keyfilePath, []byte(encoded), 0o400); err != nil {
+		return err
+	}
+	fmt.Println("Generated MongoDB keyfile at configs/mongo-keyfile")
+	return nil
+}
+
+func clampComposeCPUs(composeFile string) error {
+	data, err := os.ReadFile(composeFile)
+	if err != nil {
+		return err
+	}
+	maxCPUs := float64(runtime.NumCPU())
+	if maxCPUs < 1 {
+		maxCPUs = 1
+	}
+
+	lines := strings.Split(string(data), "\n")
+	changed := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "cpus:") {
+			continue
+		}
+		valStr := strings.TrimSpace(strings.TrimPrefix(trimmed, "cpus:"))
+		valStr = strings.Trim(valStr, `"'`)
+		val, err := strconv.ParseFloat(valStr, 64)
+		if err != nil || val <= maxCPUs {
+			continue
+		}
+		indentLen := len(line) - len(strings.TrimLeft(line, " \t"))
+		indent := line[:indentLen]
+		lines[i] = fmt.Sprintf("%scpus: %g", indent, maxCPUs)
+		changed = true
+	}
+
+	if !changed {
+		return nil
+	}
+	fmt.Printf("Adjusted docker-compose.yaml CPU limits to host maximum (%g CPUs)\n", maxCPUs)
+	return os.WriteFile(composeFile, []byte(strings.Join(lines, "\n")), 0o644)
 }
 
 func upsertEnvVar(envPath, key, value string) error {
