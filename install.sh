@@ -3,10 +3,10 @@ set -euo pipefail
 
 # Snapsec On-Premises Installer
 # Usage:
-#   curl -fsSL https://get.snapsec.co/admin/install.sh | bash
-#   curl -fsSL https://get.snapsec.co/admin/install.sh | bash -s -- --deployment-token <token>
+#   curl -fsSL https://admin.snapsec.co/admin/install.sh | bash
+#   curl -fsSL https://admin.snapsec.co/admin/install.sh | bash -s -- --deployment-token <token>
 
-ADMIN_URL="${SNAPSEC_ADMIN_URL:-https://get.snapsec.co}"
+ADMIN_URL="${SNAPSEC_ADMIN_URL:-https://admin.snapsec.co}"
 INSTALL_BIN="/usr/local/bin/snapctl"
 
 detect_os() {
