@@ -25,7 +25,8 @@ builds:
       - -X github.com/snapsechq/onprem-setup/snapsec-ctl/internal/config.Date={{.Date}}
 
 archives:
-  - format: binary
+  - formats:
+      - binary
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 checksum:
@@ -34,3 +35,4 @@ checksum:
 release:
   draft: false
   prerelease: false
+  replace_existing_artifacts: true
