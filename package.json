@@ -1,0 +1,14 @@
+{
+  "name": "snapsec-onprem-setup",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Snapsec on-premises setup and snapsec-ctl release scripts",
+  "scripts": {
+    "release": "node release.js",
+    "release:patch": "node release.js patch",
+    "release:minor": "node release.js minor",
+    "release:major": "node release.js major",
+    "release:dry": "node release.js --dry-run"
+  }
+}

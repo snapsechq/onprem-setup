@@ -7,11 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -418,12 +420,108 @@ func uninstallDaemonService() {
 func buildHeartbeatMeta(cfg *config.Config) map[string]any {
 	hostname, _ := os.Hostname()
 	return map[string]any{
-		"hostname":       hostname,
-		"os":             runtime.GOOS,
-		"arch":           runtime.GOARCH,
-		"version":        cfg.InstalledVersion,
-		"snapctlVersion": config.Version,
+		"hostname":          hostname,
+		"os":                detectOSName(),
+		"arch":              runtime.GOARCH,
+		"kernel":            detectKernelVersion(),
+		"cpuCores":          runtime.NumCPU(),
+		"memoryGb":          detectMemoryGB(),
+		"diskGb":            detectDiskGB(cfg.InstallDir),
+		"hostIp":            detectHostIP(),
+		"version":           cfg.InstalledVersion,
+		"snapsecCtlVersion": config.Version,
 	}
+}
+
+func detectOSName() string {
+	if runtime.GOOS == "linux" {
+		if data, err := os.ReadFile("/etc/os-release"); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				if strings.HasPrefix(line, "PRETTY_NAME=") {
+					val := strings.TrimPrefix(line, "PRETTY_NAME=")
+					val = strings.Trim(val, `"'`)
+					if val != "" {
+						return val
+					}
+				}
+			}
+		}
+	}
+	return runtime.GOOS
+}
+
+func detectKernelVersion() string {
+	if out, err := exec.Command("uname", "-r").Output(); err == nil {
+		if v := strings.TrimSpace(string(out)); v != "" {
+			return v
+		}
+	}
+	return runtime.GOOS
+}
+
+func detectMemoryGB() float64 {
+	if runtime.GOOS == "linux" {
+		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				if strings.HasPrefix(line, "MemTotal:") {
+					fields := strings.Fields(line)
+					if len(fields) >= 2 {
+						if kb, err := strconv.ParseFloat(fields[1], 64); err == nil {
+							return float64(int((kb/1024/1024)*10+0.5)) / 10
+						}
+					}
+				}
+			}
+		}
+	} else if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("sysctl", "-n", "hw.memsize").Output(); err == nil {
+			if b, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil {
+				return float64(int((b/1024/1024/1024)*10+0.5)) / 10
+			}
+		}
+	}
+	return 0
+}
+
+func detectDiskGB(targetPath string) float64 {
+	p := targetPath
+	if p == "" {
+		p = "/"
+	}
+	if _, err := os.Stat(p); err != nil {
+		p = "/"
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(p, &st); err != nil {
+		return 0
+	}
+	totalBytes := float64(st.Blocks) * float64(st.Bsize)
+	return float64(int((totalBytes/1024/1024/1024)*10+0.5)) / 10
+}
+
+func detectHostIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			if ipNet, ok := addr.(*net.IPNet); ok {
+				ip := ipNet.IP.To4()
+				if ip != nil && !ip.IsLoopback() {
+					return ip.String()
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func runCmd(dir, name string, args ...string) error {

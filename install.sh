@@ -33,7 +33,7 @@ detect_arch() {
 
 OS="$(detect_os)"
 ARCH="$(detect_arch)"
-DOWNLOAD_URL="${ADMIN_URL%/}/admin/api/v1/releases/snapctl/download?os=${OS}&arch=${ARCH}"
+DOWNLOAD_URL="${ADMIN_URL%/}/admin/api/v1/releases/snapsec-ctl/download?os=${OS}&arch=${ARCH}"
 
 echo "Downloading snapsec-ctl (${OS}/${ARCH}) from ${DOWNLOAD_URL}..."
 TMP_BIN="$(mktemp)"

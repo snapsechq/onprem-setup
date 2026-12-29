@@ -81,4 +81,4 @@ GoReleaser publishes static binaries (`CGO_ENABLED=0`) and checksums to the GitH
 - `snapsec-ctl_<version>_darwin_arm64`
 - `checksums.txt`
 
-Once published, the Admin backend syncs these binaries automatically when a release is created (or via `POST /admin/api/v1/releases/snapctl/sync`).
+Once published, the Admin backend syncs these binaries automatically when a release is created (or via `POST /admin/api/v1/releases/snapsec-ctl/sync`).
