@@ -76,7 +76,8 @@ services:
             - snapsec_network_prod
     
     migration-service:
-        image: ghcr.io/snapsechq/migration-service:master
+        image: snapsec/migration-service:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -91,7 +92,8 @@ services:
 
 
     mcp-service:
-        image: ghcr.io/snapsechq/mcp-service:master
+        image: snapsec/mcp-service:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -106,7 +108,8 @@ services:
             - snapsec_network_prod
 
     ui:
-        image: ghcr.io/snapsechq/ui:master
+        image: snapsec/ui:latest
+        pull_policy: never
         restart: unless-stopped
         mem_limit: 2g
         cpus: 2
@@ -124,7 +127,8 @@ services:
             - notify
 
     auth:
-        image: ghcr.io/snapsechq/auth:master
+        image: snapsec/auth:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -138,7 +142,8 @@ services:
             - snapsec_network_prod
 
     assetiq:
-        image: ghcr.io/snapsechq/assetiq:master
+        image: snapsec/assetiq:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -166,7 +171,8 @@ services:
             - snapsec_network_prod
 
     notify:
-        image: ghcr.io/snapsechq/notify:master
+        image: snapsec/notify:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -180,7 +186,8 @@ services:
             - snapsec_network_prod
 
     op:
-        image: ghcr.io/snapsechq/op:master
+        image: snapsec/op:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -194,7 +201,8 @@ services:
             - snapsec_network_prod
 
     util:
-        image: ghcr.io/snapsechq/util:master
+        image: snapsec/util:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 2g
@@ -208,7 +216,8 @@ services:
             - snapsec_network_prod
 
     vm:
-        image: ghcr.io/snapsechq/vm:master
+        image: snapsec/vm:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
@@ -274,7 +283,8 @@ services:
 
 
     automation-service:
-        image: ghcr.io/snapsechq/automation-service:master
+        image: snapsec/automation-service:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
@@ -290,7 +300,8 @@ services:
 
 
     auto-pentest:
-        image: ghcr.io/snapsechq/auto-pentest:master
+        image: snapsec/auto-pentest:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g
@@ -306,7 +317,8 @@ services:
 
 
     integration-service:
-        image: ghcr.io/snapsechq/integration-service:master
+        image: snapsec/integration-service:latest
+        pull_policy: never
         restart: unless-stopped
         env_file: .env
         mem_limit: 4g

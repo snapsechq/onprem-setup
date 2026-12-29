@@ -3,6 +3,7 @@ package commands
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -192,6 +194,81 @@ func Uninstall(args []string) error {
 	return nil
 }
 
+func Rollback(args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
+	installDir := fs.String("install-dir", cfg.InstallDir, "Installation directory")
+	backupName := fs.String("backup", "", "Specific backup directory name to restore (defaults to latest)")
+	listOnly := fs.Bool("list", false, "List available configuration backups")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	backupsRoot := filepath.Join(*installDir, ".backups")
+	entries, err := os.ReadDir(backupsRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("no backups found in %s", backupsRoot)
+		}
+		return err
+	}
+
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	sort.Strings(dirs)
+
+	if len(dirs) == 0 {
+		return fmt.Errorf("no backups found in %s", backupsRoot)
+	}
+
+	if *listOnly {
+		fmt.Println("Available backups:")
+		for i := len(dirs) - 1; i >= 0; i-- {
+			fmt.Printf("  - %s\n", dirs[i])
+		}
+		return nil
+	}
+
+	targetName := *backupName
+	if targetName == "" {
+		targetName = dirs[len(dirs)-1]
+	}
+
+	backupDir := filepath.Join(backupsRoot, targetName)
+	if _, err := os.Stat(backupDir); err != nil {
+		return fmt.Errorf("backup %q not found in %s", targetName, backupsRoot)
+	}
+
+	fmt.Printf("Rolling back configuration from %s...\n", backupDir)
+	restoredVersion, err := restoreBackup(*installDir, backupDir)
+	if err != nil {
+		return err
+	}
+
+	composeFile := filepath.Join(*installDir, "docker-compose.yaml")
+	if _, err := os.Stat(composeFile); err == nil {
+		if err := runCmd(*installDir, "docker", "compose", "-f", composeFile, "up", "-d", "--remove-orphans"); err != nil {
+			return fmt.Errorf("docker compose up failed during rollback: %w", err)
+		}
+	}
+
+	if restoredVersion != "" {
+		cfg.InstalledVersion = restoredVersion
+		_ = config.Save(cfg)
+	}
+
+	fmt.Printf("Rolled back to %s (%s)\n", targetName, fallback(restoredVersion, "unknown version"))
+	return nil
+}
+
 func Daemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	interval := fs.Duration("interval", 60*time.Second, "Heartbeat interval")
@@ -217,7 +294,11 @@ func Daemon(args []string) error {
 			fmt.Fprintf(os.Stderr, "[snapsec-ctl-daemon] heartbeat error: %v\n", err)
 			return
 		}
-		fmt.Printf("[snapsec-ctl-daemon] heartbeat ok (licenseStatus=%s, revoked=%v)\n", resp.LicenseStatus, resp.Revoked)
+		fmt.Printf("[snapsec-ctl-daemon] heartbeat ok (licenseStatus=%s, revoked=%v, actions=%d)\n", resp.LicenseStatus, resp.Revoked, len(resp.PendingActions))
+
+		for _, act := range resp.PendingActions {
+			handleDaemonAction(c, cfg, act)
+		}
 	}
 
 	fmt.Printf("[snapsec-ctl-daemon] starting heartbeat loop (interval=%s, admin=%s)\n", *interval, cfg.AdminURL)
@@ -325,6 +406,17 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 		return fmt.Errorf("failed to create install dir %s: %w", cfg.InstallDir, err)
 	}
 
+	var backupDir string
+	var previousImageIDs []string
+	if isUpgrade {
+		backupDir, err = snapshotInstallState(cfg)
+		if err != nil {
+			return fmt.Errorf("failed to backup current configuration before upgrade: %w", err)
+		}
+		fmt.Printf("Saved previous configuration backup to %s\n", backupDir)
+		previousImageIDs = listSnapsecImageIDs()
+	}
+
 	fmt.Printf("Extracting bundle into %s...\n", cfg.InstallDir)
 	if err := runCmd("", "tar", "-xzf", bundlePath, "-C", cfg.InstallDir); err != nil {
 		return fmt.Errorf("failed to extract bundle: %w", err)
@@ -358,12 +450,181 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 		}
 		fmt.Println("Starting services with docker compose...")
 		if err := runCmd(cfg.InstallDir, "docker", upArgs...); err != nil {
+			if isUpgrade && backupDir != "" {
+				fmt.Fprintf(os.Stderr, "Upgrade failed (%v); restoring previous configuration from %s...\n", err, backupDir)
+				_, _ = restoreBackup(cfg.InstallDir, backupDir)
+				_ = runCmd(cfg.InstallDir, "docker", "compose", "-f", composeFile, "up", "-d", "--remove-orphans")
+			}
 			return fmt.Errorf("docker compose up failed: %w", err)
+		}
+
+		if isUpgrade {
+			if err := verifyComposeBoot(cfg.InstallDir, composeFile); err != nil {
+				if backupDir != "" {
+					fmt.Fprintf(os.Stderr, "New containers failed health check (%v); rolling back to %s...\n", err, backupDir)
+					_, _ = restoreBackup(cfg.InstallDir, backupDir)
+					_ = runCmd(cfg.InstallDir, "docker", "compose", "-f", composeFile, "up", "-d", "--remove-orphans")
+				}
+				return err
+			}
+			cleanupSupersededImages(previousImageIDs)
 		}
 	}
 
 	cfg.InstalledVersion = meta.Version
 	return nil
+}
+
+func handleDaemonAction(c *client.Client, cfg *config.Config, act client.InstanceAction) {
+	fmt.Printf("[snapsec-ctl-daemon] executing action id=%s type=%s\n", act.ID, act.Type)
+	switch act.Type {
+	case "upgrade":
+		prevVersion := cfg.InstalledVersion
+		requestedVersion, _ := act.Payload["version"].(string)
+		if ch, ok := act.Payload["channel"].(string); ok && ch != "" {
+			cfg.Channel = ch
+		}
+
+		if err := deployBundle(cfg, requestedVersion, true); err != nil {
+			fmt.Fprintf(os.Stderr, "[snapsec-ctl-daemon] upgrade action %s failed: %v\n", act.ID, err)
+			_ = c.ReportActionResult(act.ID, "failed", map[string]any{
+				"previousVersion": prevVersion,
+			}, err.Error())
+			return
+		}
+
+		_ = config.Save(cfg)
+		fmt.Printf("[snapsec-ctl-daemon] upgrade action %s completed (%s -> %s)\n", act.ID, prevVersion, cfg.InstalledVersion)
+		_ = c.ReportActionResult(act.ID, "completed", map[string]any{
+			"previousVersion": prevVersion,
+			"newVersion":      cfg.InstalledVersion,
+		}, "")
+	default:
+		_ = c.ReportActionResult(act.ID, "failed", nil, fmt.Sprintf("unsupported action type: %s", act.Type))
+	}
+}
+
+type backupMeta struct {
+	Version   string `json:"version"`
+	CreatedAt string `json:"createdAt"`
+}
+
+func snapshotInstallState(cfg *config.Config) (string, error) {
+	ts := time.Now().UTC().Format("20060102-150405")
+	ver := fallback(cfg.InstalledVersion, "unknown")
+	backupDir := filepath.Join(cfg.InstallDir, ".backups", fmt.Sprintf("%s-%s", ts, ver))
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return "", err
+	}
+
+	items := []string{"docker-compose.yaml", ".env", ".env.example", "configs", "scripts"}
+	for _, item := range items {
+		src := filepath.Join(cfg.InstallDir, item)
+		if _, err := os.Stat(src); err == nil {
+			_ = copyRecursive(src, filepath.Join(backupDir, item))
+		}
+	}
+
+	metaBytes, _ := json.MarshalIndent(backupMeta{
+		Version:   cfg.InstalledVersion,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}, "", "  ")
+	_ = os.WriteFile(filepath.Join(backupDir, "backup-meta.json"), metaBytes, 0o644)
+	return backupDir, nil
+}
+
+func restoreBackup(installDir, backupDir string) (string, error) {
+	items := []string{"docker-compose.yaml", ".env", ".env.example", "configs", "scripts"}
+	for _, item := range items {
+		src := filepath.Join(backupDir, item)
+		if _, err := os.Stat(src); err == nil {
+			dst := filepath.Join(installDir, item)
+			_ = os.RemoveAll(dst)
+			if err := copyRecursive(src, dst); err != nil {
+				return "", fmt.Errorf("failed to restore %s: %w", item, err)
+			}
+		}
+	}
+
+	var meta backupMeta
+	if data, err := os.ReadFile(filepath.Join(backupDir, "backup-meta.json")); err == nil {
+		_ = json.Unmarshal(data, &meta)
+	}
+	return meta.Version, nil
+}
+
+func copyRecursive(src, dst string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, info.Mode())
+	}
+	if err := os.MkdirAll(dst, info.Mode()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := copyRecursive(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func listSnapsecImageIDs() []string {
+	out, err := exec.Command("docker", "images", "--format", "{{.ID}}", "snapsec/*").Output()
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, line := range strings.Split(string(out), "\n") {
+		id := strings.TrimSpace(line)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func verifyComposeBoot(installDir, composeFile string) error {
+	time.Sleep(3 * time.Second)
+	cmd := exec.Command("docker", "compose", "-f", composeFile, "ps", "--status", "exited", "--format", "{{.Name}}")
+	cmd.Dir = installDir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	exited := strings.TrimSpace(string(out))
+	if exited != "" {
+		return fmt.Errorf("containers exited after startup: %s", strings.ReplaceAll(exited, "\n", ", "))
+	}
+	return nil
+}
+
+func cleanupSupersededImages(previousIDs []string) {
+	if len(previousIDs) == 0 {
+		return
+	}
+	currentIDs := map[string]bool{}
+	for _, id := range listSnapsecImageIDs() {
+		currentIDs[id] = true
+	}
+	for _, oldID := range previousIDs {
+		if !currentIDs[oldID] {
+			_ = exec.Command("docker", "rmi", oldID).Run()
+		}
+	}
 }
 
 func installDaemonService() error {

@@ -35,11 +35,19 @@ type ReleaseMeta struct {
 	CreatedAt     string `json:"createdAt"`
 }
 
+type InstanceAction struct {
+	ID        string         `json:"id"`
+	Type      string         `json:"type"`
+	Payload   map[string]any `json:"payload"`
+	CreatedAt string         `json:"createdAt"`
+}
+
 type HeartbeatResponse struct {
-	InstanceID     string         `json:"instanceId,omitempty"`
-	LicenseStatus  string         `json:"licenseStatus,omitempty"`
-	Revoked        bool           `json:"revoked,omitempty"`
-	PendingLicense map[string]any `json:"pendingLicense,omitempty"`
+	InstanceID     string           `json:"instanceId,omitempty"`
+	LicenseStatus  string           `json:"licenseStatus,omitempty"`
+	Revoked        bool             `json:"revoked,omitempty"`
+	PendingLicense map[string]any   `json:"pendingLicense,omitempty"`
+	PendingActions []InstanceAction `json:"pendingActions,omitempty"`
 }
 
 func New(baseURL, token string) *Client {
@@ -155,6 +163,38 @@ func (c *Client) SendHeartbeat(meta map[string]any) (*HeartbeatResponse, error) 
 		return nil, fmt.Errorf("invalid heartbeat response: %w", err)
 	}
 	return &env.Data, nil
+}
+
+func (c *Client) ReportActionResult(actionID, status string, result map[string]any, errorMessage string) error {
+	payload := map[string]any{
+		"status":       status,
+		"result":       result,
+		"errorMessage": errorMessage,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	endpoint := fmt.Sprintf("%s/admin/api/v1/instances/actions/%s/result", c.baseURL, url.PathEscape(actionID))
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.setAuth(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("report action result failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 func (c *Client) setAuth(req *http.Request) {
