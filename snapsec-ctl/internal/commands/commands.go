@@ -386,7 +386,11 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 		fmt.Fprintf(os.Stderr, "Warning: requested version %s, server returned %s\n", requestedVersion, meta.Version)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "snapsec-ctl-release-*")
+	if err := os.MkdirAll(cfg.InstallDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create install dir %s: %w", cfg.InstallDir, err)
+	}
+
+	tmpDir, err := os.MkdirTemp(cfg.InstallDir, ".snapsec-ctl-release-*")
 	if err != nil {
 		return err
 	}
@@ -407,10 +411,6 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 			return fmt.Errorf("checksum mismatch: expected %s, got %s", meta.SHA256, actual)
 		}
 		fmt.Println("Checksum verified.")
-	}
-
-	if err := os.MkdirAll(cfg.InstallDir, 0o755); err != nil {
-		return fmt.Errorf("failed to create install dir %s: %w", cfg.InstallDir, err)
 	}
 
 	var backupDir string
