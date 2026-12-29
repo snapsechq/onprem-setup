@@ -99,47 +99,80 @@ func (c *Client) DownloadBundle(downloadURL, destPath string, expectedSize int64
 	if strings.HasPrefix(downloadURL, "/") {
 		target = c.baseURL + downloadURL
 	}
-	req, err := http.NewRequest(http.MethodGet, target, nil)
-	if err != nil {
-		return err
-	}
-	c.setAuth(req)
 
-	dlClient := &http.Client{Timeout: 30 * time.Minute}
-	resp, err := dlClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("download bundle failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
-	}
-
-	out, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-
-	total := resp.ContentLength
-	if total <= 0 && expectedSize > 0 {
-		total = expectedSize
-	}
-
+	dlClient := &http.Client{Timeout: 60 * time.Minute}
 	pw := &progressWriter{
-		total:     total,
+		total:     expectedSize,
 		startedAt: time.Now(),
 	}
-	reader := io.TeeReader(resp.Body, pw)
 
-	if _, err := io.Copy(out, reader); err != nil {
-		fmt.Println()
-		return err
+	const maxAttempts = 5
+	var downloaded int64
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			return err
+		}
+		c.setAuth(req)
+		if downloaded > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", downloaded))
+		}
+
+		resp, err := dlClient.Do(req)
+		if err != nil {
+			if attempt == maxAttempts {
+				fmt.Println()
+				return err
+			}
+			time.Sleep(time.Duration(attempt*2) * time.Second)
+			continue
+		}
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			return fmt.Errorf("download bundle failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		}
+
+		var out *os.File
+		if downloaded > 0 && resp.StatusCode == http.StatusPartialContent {
+			out, err = os.OpenFile(destPath, os.O_WRONLY|os.O_APPEND, 0o644)
+		} else {
+			downloaded = 0
+			pw.downloaded = 0
+			if resp.ContentLength > 0 {
+				pw.total = resp.ContentLength
+			}
+			out, err = os.Create(destPath)
+		}
+		if err != nil {
+			resp.Body.Close()
+			return err
+		}
+
+		reader := io.TeeReader(resp.Body, pw)
+		n, copyErr := io.Copy(out, reader)
+		downloaded += n
+		closeErr := out.Close()
+		resp.Body.Close()
+
+		if copyErr == nil && closeErr == nil {
+			pw.finish()
+			return nil
+		}
+
+		if attempt == maxAttempts {
+			fmt.Println()
+			if copyErr != nil {
+				return copyErr
+			}
+			return closeErr
+		}
+		time.Sleep(time.Duration(attempt*2) * time.Second)
 	}
-	pw.finish()
-	return out.Close()
+
+	return fmt.Errorf("download bundle failed after %d attempts", maxAttempts)
 }
 
 type progressWriter struct {
