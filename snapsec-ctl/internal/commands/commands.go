@@ -380,68 +380,89 @@ func Status(args []string) error {
 }
 
 func deployBundle(cfg *config.Config, requestedVersion, baseURL string, isUpgrade bool) error {
-	c := client.New(cfg.AdminURL, cfg.DeploymentToken)
-	fmt.Printf("Fetching release metadata from %s (channel=%s)...\n", cfg.AdminURL, cfg.Channel)
-
-	meta, err := c.PullRelease(cfg.Channel, requestedVersion)
-	if err != nil {
-		return err
-	}
-
-	if requestedVersion != "" && meta.Version != "" && !strings.EqualFold(meta.Version, requestedVersion) {
-		fmt.Fprintf(os.Stderr, "Warning: requested version %s, server returned %s\n", requestedVersion, meta.Version)
-	}
-
 	if err := os.MkdirAll(cfg.InstallDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create install dir %s: %w", cfg.InstallDir, err)
 	}
 
-	tmpDir, err := os.MkdirTemp(cfg.InstallDir, ".snapsec-ctl-release-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmpDir)
+	composeFile := filepath.Join(cfg.InstallDir, "docker-compose.yaml")
+	imagesTar := filepath.Join(cfg.InstallDir, "images.tar")
+	_, composeErr := os.Stat(composeFile)
+	_, imagesTarErr := os.Stat(imagesTar)
+	loadedImages := listSnapsecImageIDs()
 
-	bundlePath := filepath.Join(tmpDir, fallback(meta.FileName, "release.tar.gz"))
-	fmt.Printf("Downloading release %s...\n", meta.Version)
-	if err := c.DownloadBundle(meta.DownloadURL, bundlePath, meta.FileSizeBytes); err != nil {
-		return err
-	}
-
-	if meta.SHA256 != "" {
-		actual, err := fileSHA256(bundlePath)
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(actual, meta.SHA256) {
-			return fmt.Errorf("checksum mismatch: expected %s, got %s", meta.SHA256, actual)
-		}
-		fmt.Println("Checksum verified.")
-	}
+	alreadyPrepared := !isUpgrade &&
+		composeErr == nil &&
+		errors.Is(imagesTarErr, os.ErrNotExist) &&
+		len(loadedImages) > 0
 
 	var backupDir string
 	var previousImageIDs []string
-	if isUpgrade {
-		backupDir, err = snapshotInstallState(cfg)
+	resolvedVersion := cfg.InstalledVersion
+
+	if alreadyPrepared {
+		if resolvedVersion == "" {
+			resolvedVersion = readManifestVersion(filepath.Join(cfg.InstallDir, "manifest.json"))
+		}
+		fmt.Printf("Bundle and images already present in %s; skipping download (use 'snapsec-ctl upgrade' to pull a new release).\n", cfg.InstallDir)
+	} else {
+		c := client.New(cfg.AdminURL, cfg.DeploymentToken)
+		fmt.Printf("Fetching release metadata from %s (channel=%s)...\n", cfg.AdminURL, cfg.Channel)
+
+		meta, err := c.PullRelease(cfg.Channel, requestedVersion)
 		if err != nil {
-			return fmt.Errorf("failed to backup current configuration before upgrade: %w", err)
+			return err
 		}
-		fmt.Printf("Saved previous configuration backup to %s\n", backupDir)
-		previousImageIDs = listSnapsecImageIDs()
-	}
 
-	fmt.Printf("Extracting bundle into %s...\n", cfg.InstallDir)
-	if err := runCmd("", "tar", "-xzf", bundlePath, "-C", cfg.InstallDir); err != nil {
-		return fmt.Errorf("failed to extract bundle: %w", err)
-	}
-
-	imagesTar := filepath.Join(cfg.InstallDir, "images.tar")
-	if _, err := os.Stat(imagesTar); err == nil {
-		fmt.Println("Loading Docker images...")
-		if err := runCmd(cfg.InstallDir, "docker", "load", "-i", imagesTar); err != nil {
-			return fmt.Errorf("docker load failed: %w", err)
+		if requestedVersion != "" && meta.Version != "" && !strings.EqualFold(meta.Version, requestedVersion) {
+			fmt.Fprintf(os.Stderr, "Warning: requested version %s, server returned %s\n", requestedVersion, meta.Version)
 		}
-		_ = os.Remove(imagesTar)
+
+		tmpDir, err := os.MkdirTemp(cfg.InstallDir, ".snapsec-ctl-release-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmpDir)
+
+		bundlePath := filepath.Join(tmpDir, fallback(meta.FileName, "release.tar.gz"))
+		fmt.Printf("Downloading release %s...\n", meta.Version)
+		if err := c.DownloadBundle(meta.DownloadURL, bundlePath, meta.FileSizeBytes); err != nil {
+			return err
+		}
+
+		if meta.SHA256 != "" {
+			actual, err := fileSHA256(bundlePath)
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(actual, meta.SHA256) {
+				return fmt.Errorf("checksum mismatch: expected %s, got %s", meta.SHA256, actual)
+			}
+			fmt.Println("Checksum verified.")
+		}
+
+		if isUpgrade {
+			backupDir, err = snapshotInstallState(cfg)
+			if err != nil {
+				return fmt.Errorf("failed to backup current configuration before upgrade: %w", err)
+			}
+			fmt.Printf("Saved previous configuration backup to %s\n", backupDir)
+			previousImageIDs = loadedImages
+		}
+
+		fmt.Printf("Extracting bundle into %s...\n", cfg.InstallDir)
+		if err := runCmd("", "tar", "-xzf", bundlePath, "-C", cfg.InstallDir); err != nil {
+			return fmt.Errorf("failed to extract bundle: %w", err)
+		}
+
+		if _, err := os.Stat(imagesTar); err == nil {
+			fmt.Println("Loading Docker images...")
+			if err := runCmd(cfg.InstallDir, "docker", "load", "-i", imagesTar); err != nil {
+				return fmt.Errorf("docker load failed: %w", err)
+			}
+			_ = os.Remove(imagesTar)
+		}
+
+		resolvedVersion = meta.Version
 	}
 
 	envPath := filepath.Join(cfg.InstallDir, ".env")
@@ -472,7 +493,6 @@ func deployBundle(cfg *config.Config, requestedVersion, baseURL string, isUpgrad
 		return fmt.Errorf("failed to generate MongoDB keyfile: %w", err)
 	}
 
-	composeFile := filepath.Join(cfg.InstallDir, "docker-compose.yaml")
 	if _, err := os.Stat(composeFile); err == nil {
 		if err := clampComposeCPUs(composeFile); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: failed to adjust compose CPU limits: %v\n", err)
@@ -504,8 +524,22 @@ func deployBundle(cfg *config.Config, requestedVersion, baseURL string, isUpgrad
 		}
 	}
 
-	cfg.InstalledVersion = meta.Version
+	cfg.InstalledVersion = resolvedVersion
 	return nil
+}
+
+func readManifestVersion(manifestPath string) string {
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return ""
+	}
+	var m struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return ""
+	}
+	return m.Version
 }
 
 func handleDaemonAction(c *client.Client, cfg *config.Config, act client.InstanceAction) {
