@@ -186,6 +186,8 @@ func Uninstall(args []string) error {
 		return fmt.Errorf("failed to remove config: %w", err)
 	}
 
+	removeSelfBinary()
+
 	fmt.Println("Snapsec on-prem uninstalled.")
 	return nil
 }
@@ -415,6 +417,19 @@ func uninstallDaemonService() {
 	_ = exec.Command("systemctl", "disable", "--now", "snapsec-ctl.service").Run()
 	_ = os.Remove(systemdUnitPath)
 	_ = exec.Command("systemctl", "daemon-reload").Run()
+}
+
+func removeSelfBinary() {
+	exePath, err := os.Executable()
+	if err != nil || exePath == "" {
+		exePath = "/usr/local/bin/snapsec-ctl"
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != "" {
+		exePath = resolved
+	}
+	if err := os.Remove(exePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "Warning: failed to remove %s: %v\n", exePath, err)
+	}
 }
 
 func buildHeartbeatMeta(cfg *config.Config) map[string]any {
