@@ -111,6 +111,13 @@ func Enroll(args []string) error {
 		}
 	}
 
+	envPath := filepath.Join(cfg.InstallDir, ".env")
+	if _, err := os.Stat(envPath); err == nil {
+		if err := upsertEnvVar(envPath, "DEPLOYMENT_TOKEN", cfg.DeploymentToken); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to write DEPLOYMENT_TOKEN to %s: %v\n", envPath, err)
+		}
+	}
+
 	fmt.Printf("Instance enrolled (instanceId=%s, licenseStatus=%s)\n", resp.InstanceID, resp.LicenseStatus)
 	return nil
 }
@@ -439,6 +446,11 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 				return fmt.Errorf("failed to initialize .env: %w", err)
 			}
 			fmt.Println("Initialized .env from .env.example")
+		}
+	}
+	if _, err := os.Stat(envPath); err == nil && cfg.DeploymentToken != "" {
+		if err := upsertEnvVar(envPath, "DEPLOYMENT_TOKEN", cfg.DeploymentToken); err != nil {
+			return fmt.Errorf("failed to set DEPLOYMENT_TOKEN in .env: %w", err)
 		}
 	}
 
@@ -822,6 +834,33 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func upsertEnvVar(envPath, key, value string) error {
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	prefix := key + "="
+	entry := prefix + value
+	replaced := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, prefix) {
+			lines[i] = entry
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		if len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines[len(lines)-1] = entry
+			lines = append(lines, "")
+		} else {
+			lines = append(lines, entry)
+		}
+	}
+	return os.WriteFile(envPath, []byte(strings.Join(lines, "\n")), 0o600)
 }
 
 func fallback(v, def string) string {
