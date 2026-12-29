@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/snapsechq/onprem-setup/snapctl/internal/commands"
-	"github.com/snapsechq/onprem-setup/snapctl/internal/config"
+	"github.com/snapsechq/onprem-setup/snapsec-ctl/internal/commands"
+	"github.com/snapsechq/onprem-setup/snapsec-ctl/internal/config"
 )
 
 func usage() {
-	fmt.Print(`snapctl - Snapsec On-Premises CLI
+	fmt.Print(`snapsec-ctl - Snapsec On-Premises CLI
 
 Usage:
-  snapctl <command> [flags]
+  snapsec-ctl <command> [flags]
 
 Commands:
   install     Install Snapsec on-prem using a deployment token and start the heartbeat daemon
@@ -22,7 +22,7 @@ Commands:
   daemon      Run the heartbeat daemon (used by systemd)
   heartbeat   Send a single heartbeat to the Snapsec Admin service
   status      Show current configuration, daemon state, and container status
-  version     Print snapctl version information
+  version     Print snapsec-ctl version information
 `)
 }
 
@@ -52,7 +52,7 @@ func main() {
 	case "status":
 		err = commands.Status(args)
 	case "version", "--version", "-v":
-		fmt.Printf("snapctl %s (commit=%s, date=%s)\n", config.Version, config.Commit, config.Date)
+		fmt.Printf("snapsec-ctl %s (commit=%s, date=%s)\n", config.Version, config.Commit, config.Date)
 	case "help", "--help", "-h":
 		usage()
 	default:

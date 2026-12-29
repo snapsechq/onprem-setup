@@ -11,7 +11,7 @@ const (
 	DefaultAdminURL   = "https://admin.snapsec.co"
 	DefaultChannel    = "stable"
 	DefaultInstallDir = "/opt/snapsec"
-	SystemConfigPath  = "/etc/snapsec/snapctl.json"
+	SystemConfigPath  = "/etc/snapsec/snapsec-ctl.json"
 )
 
 var (
@@ -36,7 +36,7 @@ func ResolvePath() string {
 	if err != nil || home == "" {
 		return SystemConfigPath
 	}
-	return filepath.Join(home, ".snapsec", "snapctl.json")
+	return filepath.Join(home, ".snapsec", "snapsec-ctl.json")
 }
 
 func Load() (*Config, error) {

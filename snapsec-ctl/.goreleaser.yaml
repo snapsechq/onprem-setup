@@ -1,15 +1,15 @@
 version: 2
 
-project_name: snapctl
+project_name: snapsec-ctl
 
 before:
   hooks:
     - go mod tidy
 
 builds:
-  - id: snapctl
-    main: ./cmd/snapctl
-    binary: snapctl
+  - id: snapsec-ctl
+    main: ./cmd/snapsec-ctl
+    binary: snapsec-ctl
     env:
       - CGO_ENABLED=0
     goos:
@@ -20,9 +20,9 @@ builds:
       - arm64
     ldflags:
       - -s -w
-      - -X github.com/snapsechq/onprem-setup/snapctl/internal/config.Version={{.Version}}
-      - -X github.com/snapsechq/onprem-setup/snapctl/internal/config.Commit={{.Commit}}
-      - -X github.com/snapsechq/onprem-setup/snapctl/internal/config.Date={{.Date}}
+      - -X github.com/snapsechq/onprem-setup/snapsec-ctl/internal/config.Version={{.Version}}
+      - -X github.com/snapsechq/onprem-setup/snapsec-ctl/internal/config.Commit={{.Commit}}
+      - -X github.com/snapsechq/onprem-setup/snapsec-ctl/internal/config.Date={{.Date}}
 
 archives:
   - format: binary

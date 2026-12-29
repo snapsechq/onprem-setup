@@ -1,14 +1,14 @@
-name: Release snapctl
+name: Release snapsec-ctl
 
 on:
   push:
     tags:
-      - "snapctl/v*"
+      - "snapsec-ctl/v*"
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. snapctl/v1.0.0 or v1.0.0)"
+        description: "Release tag (e.g. snapsec-ctl/v1.0.0 or v1.0.0)"
         required: true
         type: string
 
@@ -37,7 +37,7 @@ jobs:
           fi
 
           if [[ -z "$VERSION" || "$VERSION" != v* ]]; then
-            echo "::error::Tag '$REF' must be 'v<version>' or 'snapctl/v<version>'"
+            echo "::error::Tag '$REF' must be 'v<version>' or 'snapsec-ctl/v<version>'"
             exit 1
           fi
 
@@ -46,7 +46,7 @@ jobs:
 
       - uses: goreleaser/goreleaser-action@v6
         with:
-          workdir: snapctl
+          workdir: snapsec-ctl
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

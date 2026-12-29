@@ -16,11 +16,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/snapsechq/onprem-setup/snapctl/internal/client"
-	"github.com/snapsechq/onprem-setup/snapctl/internal/config"
+	"github.com/snapsechq/onprem-setup/snapsec-ctl/internal/client"
+	"github.com/snapsechq/onprem-setup/snapsec-ctl/internal/config"
 )
 
-const systemdUnitPath = "/etc/systemd/system/snapctl.service"
+const systemdUnitPath = "/etc/systemd/system/snapsec-ctl.service"
 
 func Install(args []string) error {
 	cfg, err := config.Load()
@@ -128,7 +128,7 @@ func Upgrade(args []string) error {
 	}
 
 	if strings.TrimSpace(*token) == "" {
-		return errors.New("no deployment token configured; run 'snapctl install --deployment-token <token>' first")
+		return errors.New("no deployment token configured; run 'snapsec-ctl install --deployment-token <token>' first")
 	}
 
 	cfg.DeploymentToken = strings.TrimSpace(*token)
@@ -156,7 +156,7 @@ func Uninstall(args []string) error {
 
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	installDir := fs.String("install-dir", cfg.InstallDir, "Installation directory")
-	purge := fs.Bool("purge", false, "Remove volumes, installation directory, and snapctl config")
+	purge := fs.Bool("purge", false, "Remove volumes, installation directory, and snapsec-ctl config")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func Daemon(args []string) error {
 		return err
 	}
 	if cfg.DeploymentToken == "" {
-		return errors.New("no deployment token configured; run 'snapctl install --deployment-token <token>' first")
+		return errors.New("no deployment token configured; run 'snapsec-ctl install --deployment-token <token>' first")
 	}
 
 	c := client.New(cfg.AdminURL, cfg.DeploymentToken)
@@ -210,13 +210,13 @@ func Daemon(args []string) error {
 	send := func() {
 		resp, err := c.SendHeartbeat(buildHeartbeatMeta(cfg))
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[snapctl-daemon] heartbeat error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "[snapsec-ctl-daemon] heartbeat error: %v\n", err)
 			return
 		}
-		fmt.Printf("[snapctl-daemon] heartbeat ok (licenseStatus=%s, revoked=%v)\n", resp.LicenseStatus, resp.Revoked)
+		fmt.Printf("[snapsec-ctl-daemon] heartbeat ok (licenseStatus=%s, revoked=%v)\n", resp.LicenseStatus, resp.Revoked)
 	}
 
-	fmt.Printf("[snapctl-daemon] starting heartbeat loop (interval=%s, admin=%s)\n", *interval, cfg.AdminURL)
+	fmt.Printf("[snapsec-ctl-daemon] starting heartbeat loop (interval=%s, admin=%s)\n", *interval, cfg.AdminURL)
 	send()
 
 	ticker := time.NewTicker(*interval)
@@ -227,7 +227,7 @@ func Daemon(args []string) error {
 		case <-ticker.C:
 			send()
 		case sig := <-sigCh:
-			fmt.Printf("[snapctl-daemon] received %s, exiting\n", sig)
+			fmt.Printf("[snapsec-ctl-daemon] received %s, exiting\n", sig)
 			return nil
 		}
 	}
@@ -239,7 +239,7 @@ func Heartbeat(args []string) error {
 		return err
 	}
 	if cfg.DeploymentToken == "" {
-		return errors.New("no deployment token configured; run 'snapctl install --deployment-token <token>' first")
+		return errors.New("no deployment token configured; run 'snapsec-ctl install --deployment-token <token>' first")
 	}
 
 	c := client.New(cfg.AdminURL, cfg.DeploymentToken)
@@ -265,7 +265,7 @@ func Status(args []string) error {
 	fmt.Printf("Token configured:  %v\n", cfg.DeploymentToken != "")
 
 	if runtime.GOOS == "linux" {
-		out, err := exec.Command("systemctl", "is-active", "snapctl.service").Output()
+		out, err := exec.Command("systemctl", "is-active", "snapsec-ctl.service").Output()
 		if err == nil {
 			fmt.Printf("Daemon status:     %s\n", strings.TrimSpace(string(out)))
 		} else {
@@ -294,7 +294,7 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 		fmt.Fprintf(os.Stderr, "Warning: requested version %s, server returned %s\n", requestedVersion, meta.Version)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "snapctl-release-*")
+	tmpDir, err := os.MkdirTemp("", "snapsec-ctl-release-*")
 	if err != nil {
 		return err
 	}
@@ -372,7 +372,7 @@ func installDaemonService() error {
 
 	exePath, err := os.Executable()
 	if err != nil {
-		exePath = "/usr/local/bin/snapctl"
+		exePath = "/usr/local/bin/snapsec-ctl"
 	}
 
 	unit := fmt.Sprintf(`[Unit]
@@ -396,10 +396,10 @@ WantedBy=multi-user.target
 	if err := runCmd("", "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	if err := runCmd("", "systemctl", "enable", "--now", "snapctl.service"); err != nil {
+	if err := runCmd("", "systemctl", "enable", "--now", "snapsec-ctl.service"); err != nil {
 		return err
 	}
-	fmt.Println("Registered and started snapctl.service")
+	fmt.Println("Registered and started snapsec-ctl.service")
 	return nil
 }
 
@@ -410,7 +410,7 @@ func uninstallDaemonService() {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return
 	}
-	_ = exec.Command("systemctl", "disable", "--now", "snapctl.service").Run()
+	_ = exec.Command("systemctl", "disable", "--now", "snapsec-ctl.service").Run()
 	_ = os.Remove(systemdUnitPath)
 	_ = exec.Command("systemctl", "daemon-reload").Run()
 }

@@ -7,7 +7,7 @@ set -euo pipefail
 #   curl -fsSL https://admin.snapsec.co/admin/install.sh | bash -s -- --deployment-token <token>
 
 ADMIN_URL="${SNAPSEC_ADMIN_URL:-https://admin.snapsec.co}"
-INSTALL_BIN="/usr/local/bin/snapctl"
+INSTALL_BIN="/usr/local/bin/snapsec-ctl"
 
 detect_os() {
   case "$(uname -s)" in
@@ -35,7 +35,7 @@ OS="$(detect_os)"
 ARCH="$(detect_arch)"
 DOWNLOAD_URL="${ADMIN_URL%/}/admin/api/v1/releases/snapctl/download?os=${OS}&arch=${ARCH}"
 
-echo "Downloading snapctl (${OS}/${ARCH}) from ${DOWNLOAD_URL}..."
+echo "Downloading snapsec-ctl (${OS}/${ARCH}) from ${DOWNLOAD_URL}..."
 TMP_BIN="$(mktemp)"
 trap 'rm -f "$TMP_BIN"' EXIT
 
@@ -48,7 +48,7 @@ else
   sudo mv "$TMP_BIN" "$INSTALL_BIN"
 fi
 
-echo "Installed snapctl to ${INSTALL_BIN}"
+echo "Installed snapsec-ctl to ${INSTALL_BIN}"
 "$INSTALL_BIN" version || true
 
 if [ "$#" -gt 0 ]; then
@@ -57,4 +57,4 @@ fi
 
 echo ""
 echo "Next step:"
-echo "  sudo snapctl install --deployment-token <your-deployment-token>"
+echo "  sudo snapsec-ctl install --deployment-token <your-deployment-token>"
