@@ -94,7 +94,7 @@ func (c *Client) PullRelease(channel, version string) (*ReleaseMeta, error) {
 	return &env.Data, nil
 }
 
-func (c *Client) DownloadBundle(downloadURL, destPath string) error {
+func (c *Client) DownloadBundle(downloadURL, destPath string, expectedSize int64) error {
 	target := downloadURL
 	if strings.HasPrefix(downloadURL, "/") {
 		target = c.baseURL + downloadURL
@@ -123,10 +123,82 @@ func (c *Client) DownloadBundle(downloadURL, destPath string) error {
 	}
 	defer out.Close()
 
-	if _, err := io.Copy(out, resp.Body); err != nil {
+	total := resp.ContentLength
+	if total <= 0 && expectedSize > 0 {
+		total = expectedSize
+	}
+
+	pw := &progressWriter{
+		total:     total,
+		startedAt: time.Now(),
+	}
+	reader := io.TeeReader(resp.Body, pw)
+
+	if _, err := io.Copy(out, reader); err != nil {
+		fmt.Println()
 		return err
 	}
+	pw.finish()
 	return out.Close()
+}
+
+type progressWriter struct {
+	total      int64
+	downloaded int64
+	startedAt  time.Time
+	lastPrint  time.Time
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	n := len(b)
+	p.downloaded += int64(n)
+	now := time.Now()
+	if now.Sub(p.lastPrint) >= 200*time.Millisecond {
+		p.print(now)
+		p.lastPrint = now
+	}
+	return n, nil
+}
+
+func (p *progressWriter) finish() {
+	p.print(time.Now())
+	fmt.Println()
+}
+
+func (p *progressWriter) print(now time.Time) {
+	elapsed := now.Sub(p.startedAt).Seconds()
+	var speedMBs float64
+	if elapsed > 0 {
+		speedMBs = float64(p.downloaded) / (1024 * 1024) / elapsed
+	}
+	if p.total > 0 {
+		pct := float64(p.downloaded) / float64(p.total) * 100
+		if pct > 100 {
+			pct = 100
+		}
+		barWidth := 28
+		filled := int(pct / 100 * float64(barWidth))
+		if filled > barWidth {
+			filled = barWidth
+		}
+		bar := strings.Repeat("=", filled) + strings.Repeat(" ", barWidth-filled)
+		fmt.Printf("\r[%s] %5.1f%% (%s / %s) %.1f MB/s   ", bar, pct, formatBytes(p.downloaded), formatBytes(p.total), speedMBs)
+	} else {
+		fmt.Printf("\rDownloaded %s (%.1f MB/s)   ", formatBytes(p.downloaded), speedMBs)
+	}
+}
+
+func formatBytes(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.2f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
 func (c *Client) SendHeartbeat(meta map[string]any) (*HeartbeatResponse, error) {

@@ -394,7 +394,7 @@ func deployBundle(cfg *config.Config, requestedVersion string, isUpgrade bool) e
 
 	bundlePath := filepath.Join(tmpDir, fallback(meta.FileName, "release.tar.gz"))
 	fmt.Printf("Downloading release %s...\n", meta.Version)
-	if err := c.DownloadBundle(meta.DownloadURL, bundlePath); err != nil {
+	if err := c.DownloadBundle(meta.DownloadURL, bundlePath, meta.FileSizeBytes); err != nil {
 		return err
 	}
 
