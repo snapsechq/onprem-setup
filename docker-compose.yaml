@@ -131,6 +131,7 @@ services:
         cpus: 2
         volumes:
             - ./keys:/app/keys
+            - ./licensing_keys:/app/license_keys:ro
             - snapsec_data:/data
         depends_on:
             - mongodb
