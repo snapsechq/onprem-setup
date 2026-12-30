@@ -31,6 +31,17 @@ import (
 
 const systemdUnitPath = "/etc/systemd/system/snapsec-ctl.service"
 
+const embeddedLicensePublicKey = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvxWa8NFvRMbsujWpqO1j
+eTXmjV01vRuekfCC/bGbTp8giDcrVaXp6+4rEuxYB7ENdrsb6F+WUnH+67zldpyK
+qNlNCE4kf67vDKuLUO4AdXq9EiyuOX246+xLJwzMtpBl5CuEvZdlJV2ryPkhOmRS
+9jcZHnA4sQ4ps9m1n5XIomlSkT0q51mY5/hX873lIsHskqAIvEm2aLuzRaT2f8Et
+LnbyhXT1KKFmUNm0cDVzphoAP0nW7vilTgItKJvPEwEjo7n4ji2bG1znJGCzTUOv
+1ofgTqAQNmirTZ07Cm/bR8d0jedLuCDw/CCvkdxeCuYp4vYxZeyxbdZbEoVXTae3
+hwIDAQAB
+-----END PUBLIC KEY-----
+`
+
 func Install(args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -118,13 +129,32 @@ func Enroll(args []string) error {
 	}
 
 	envPath := filepath.Join(cfg.InstallDir, ".env")
-	if _, err := os.Stat(envPath); err == nil {
-		if err := upsertEnvVar(envPath, "DEPLOYMENT_TOKEN", cfg.DeploymentToken); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to write DEPLOYMENT_TOKEN to %s: %v\n", envPath, err)
-		}
+	if err := upsertEnvVar(envPath, "DEPLOYMENT_TOKEN", cfg.DeploymentToken); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to write DEPLOYMENT_TOKEN to %s: %v\n", envPath, err)
 	}
 
+	keyPath, err := ensureLicensePublicKey(cfg.InstallDir)
+	if err != nil {
+		return fmt.Errorf("failed to write license public key: %w", err)
+	}
+	fmt.Printf("License public key written to %s\n", keyPath)
+
 	fmt.Printf("Instance enrolled (instanceId=%s, licenseStatus=%s)\n", resp.InstanceID, resp.LicenseStatus)
+	return nil
+}
+
+func GeneratePublicKey(args []string) error {
+	fs := flag.NewFlagSet("generate-public-key", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Target directory (writes <dir>/licensing_keys/license_public.pem)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	keyPath, err := ensureLicensePublicKey(strings.TrimSpace(*dir))
+	if err != nil {
+		return fmt.Errorf("failed to write license public key: %w", err)
+	}
+	fmt.Printf("License public key written to %s\n", keyPath)
 	return nil
 }
 
@@ -488,6 +518,9 @@ func deployBundle(cfg *config.Config, requestedVersion, baseURL string, isUpgrad
 
 	if err := ensureAuthKeys(cfg.InstallDir); err != nil {
 		return fmt.Errorf("failed to generate RSA keys: %w", err)
+	}
+	if _, err := ensureLicensePublicKey(cfg.InstallDir); err != nil {
+		return fmt.Errorf("failed to write license public key: %w", err)
 	}
 	if err := ensureMongoKeyfile(cfg.InstallDir); err != nil {
 		return fmt.Errorf("failed to generate MongoDB keyfile: %w", err)
@@ -1044,9 +1077,27 @@ func clampComposeCPUs(composeFile string) error {
 	return os.WriteFile(composeFile, []byte(strings.Join(lines, "\n")), 0o644)
 }
 
+func ensureLicensePublicKey(baseDir string) (string, error) {
+	if baseDir == "" {
+		baseDir = "."
+	}
+	keysDir := filepath.Join(baseDir, "licensing_keys")
+	if err := os.MkdirAll(keysDir, 0o755); err != nil {
+		return "", err
+	}
+	keyPath := filepath.Join(keysDir, "license_public.pem")
+	if err := os.WriteFile(keyPath, []byte(embeddedLicensePublicKey), 0o644); err != nil {
+		return "", err
+	}
+	return keyPath, nil
+}
+
 func upsertEnvVar(envPath, key, value string) error {
 	data, err := os.ReadFile(envPath)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return os.WriteFile(envPath, []byte(key+"="+value+"\n"), 0o600)
+		}
 		return err
 	}
 	lines := strings.Split(string(data), "\n")

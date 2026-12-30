@@ -24,6 +24,9 @@ Commands:
   heartbeat   Send a single heartbeat to the Snapsec Admin service
   status      Show current configuration, daemon state, and container status
   version     Print snapsec-ctl version information
+
+Flags:
+  --generate-public-key   Write the embedded license public key to ./licensing_keys/license_public.pem
 `)
 }
 
@@ -54,6 +57,8 @@ func main() {
 		err = commands.Heartbeat(args)
 	case "status":
 		err = commands.Status(args)
+	case "--generate-public-key", "generate-public-key":
+		err = commands.GeneratePublicKey(args)
 	case "version", "--version", "-v":
 		fmt.Printf("snapsec-ctl %s (commit=%s, date=%s)\n", config.Version, config.Commit, config.Date)
 	case "help", "--help", "-h":
